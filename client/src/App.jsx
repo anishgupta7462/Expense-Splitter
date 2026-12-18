@@ -5,6 +5,7 @@ import { Plus, Trash2, ArrowRight, Wallet, Users, Calculator } from 'lucide-reac
 const API_URL = 'http://localhost:5000/api';
 
 export default function App() {
+  const formatINR = (paise) => ((paise || 0) / 100).toFixed(2);
   const [members, setMembers] = useState(['Anish', 'Rahul', 'Amit']);
   const [newMember, setNewMember] = useState('');
   
@@ -112,7 +113,7 @@ export default function App() {
           </div>
           <div className="text-left sm:text-right">
             <p className="text-xs text-slate-400 uppercase tracking-wider">Total Group Spend</p>
-            <p className="text-2xl font-bold text-emerald-400">₹{totalSpent.toFixed(2)}</p>
+            <p className="text-2xl font-bold text-emerald-400">₹{formatINR(totalSpent)}</p>
           </div>
         </header>
 
@@ -233,7 +234,7 @@ export default function App() {
                         </p>
                       </div>
                       <div className="flex items-center gap-3">
-                        <span className="font-semibold text-sm">₹{exp.amount.toFixed(2)}</span>
+                        <span className="font-semibold text-sm">₹{formatINR(exp.amount)}</span>
                         <button onClick={() => removeExpense(exp._id)} className="text-slate-500 hover:text-rose-400 cursor-pointer">
                           <Trash2 className="w-4 h-4" />
                         </button>
@@ -273,7 +274,7 @@ export default function App() {
                         <ArrowRight className="w-4 h-4 text-slate-500" />
                         <span className="font-medium text-emerald-400">{s.to}</span>
                       </div>
-                      <span className="font-bold text-slate-100">₹{s.amount.toFixed(2)}</span>
+                      <span className="font-bold text-slate-100">₹{formatINR(s.amount)}</span>
                     </div>
                   ))}
                 </div>

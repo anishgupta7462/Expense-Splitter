@@ -32,10 +32,18 @@ app.get('/api/expenses', async (req, res) => {
   }
 });
 
-// 3. Naya expense database mein save karna (POST)
+// 3. Naya expense database mein save karna (POST) - Integer Paise mein
 app.post('/api/expenses', async (req, res) => {
   try {
-    const newExpense = new Expense(req.body);
+    const amountInPaise = Math.round(Number(req.body.amount) * 100);
+    if (!Number.isFinite(amountInPaise) || amountInPaise <= 0) {
+      return res.status(400).json({ error: 'Valid positive amount required' });
+    }
+
+    const newExpense = new Expense({
+      ...req.body,
+      amount: amountInPaise,
+    });
     const saved = await newExpense.save();
     res.status(201).json(saved);
   } catch (err) {

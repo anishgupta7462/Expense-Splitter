@@ -2,24 +2,27 @@ function calculateSettlements(expenses) {
   const balances = {};
 
   for (const exp of expenses) {
-    const { paidBy, amount, splitBetween } = exp;
+    const { paidBy, amount, splitBetween } = exp; // amount is in integer paise
     if (!splitBetween || splitBetween.length === 0) continue;
 
-    const share = amount / splitBetween.length;
+    const count = splitBetween.length;
+    const baseShare = Math.floor(amount / count);
+    const remainder = amount % count;
+
     balances[paidBy] = (balances[paidBy] || 0) + amount;
 
-    for (const person of splitBetween) {
+    splitBetween.forEach((person, index) => {
+      const share = index < remainder ? baseShare + 1 : baseShare;
       balances[person] = (balances[person] || 0) - share;
-    }
+    });
   }
 
   const debtors = [];
   const creditors = [];
 
   for (const [person, balance] of Object.entries(balances)) {
-    const rounded = Math.round(balance * 100) / 100;
-    if (rounded < -0.01) debtors.push({ person, amount: -rounded });
-    else if (rounded > 0.01) creditors.push({ person, amount: rounded });
+    if (balance < 0) debtors.push({ person, amount: -balance });
+    else if (balance > 0) creditors.push({ person, amount: balance });
   }
 
   const settlements = [];
@@ -32,14 +35,14 @@ function calculateSettlements(expenses) {
     settlements.push({
       from: debtors[i].person,
       to: creditors[j].person,
-      amount: Math.round(settleAmount * 100) / 100,
+      amount: settleAmount, // exact integer paise
     });
 
     debtors[i].amount -= settleAmount;
     creditors[j].amount -= settleAmount;
 
-    if (debtors[i].amount < 0.01) i++;
-    if (creditors[j].amount < 0.01) j++;
+    if (debtors[i].amount === 0) i++;
+    if (creditors[j].amount === 0) j++;
   }
 
   return settlements;
