@@ -13,6 +13,8 @@ app.use(cors());
 app.use(express.json());
 const authRoutes = require('./routes/auth');
 app.use('/api/auth', authRoutes);
+const groupRoutes = require('./routes/groups');
+app.use('/api/groups', groupRoutes);
 
 // 1. MongoDB Atlas se connect karna
 mongoose.connect(process.env.MONGO_URI)
