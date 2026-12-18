@@ -11,6 +11,8 @@ const PORT = process.env.PORT || 5000;
 
 app.use(cors());
 app.use(express.json());
+const authRoutes = require('./routes/auth');
+app.use('/api/auth', authRoutes);
 
 // 1. MongoDB Atlas se connect karna
 mongoose.connect(process.env.MONGO_URI)
