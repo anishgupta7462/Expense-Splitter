@@ -15,6 +15,9 @@ const authRoutes = require('./routes/auth');
 app.use('/api/auth', authRoutes);
 const groupRoutes = require('./routes/groups');
 app.use('/api/groups', groupRoutes);
+const expenseRoutes = require('./routes/expenses');
+app.use('/api/expenses', expenseRoutes);
+
 
 // 1. MongoDB Atlas se connect karna
 mongoose.connect(process.env.MONGO_URI)
