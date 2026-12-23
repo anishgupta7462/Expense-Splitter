@@ -1,93 +1,109 @@
 const express = require('express');
-const Expense = require('../models/Expense');
-const Group = require('../models/Group');
-const auth = require('../middleware/auth');
-
 const router = express.Router();
+const auth = require('../middleware/auth');
+const Group = require('../models/Group');
+const Expense = require('../models/Expense');
+const { simplifyDebts } = require('../utils/settleUp');
 
-// Add an expense to a group (equal split in integer paise)
+// POST /api/expenses - Add a new expense (equal split with integer paise)
 router.post('/', auth, async (req, res) => {
   try {
-    const { groupId, description, amount, paidBy, splitMemberIds } = req.body;
+    const { groupId, description, amountPaise, paidBy, splitBetween } = req.body;
 
-    if (!groupId || !description?.trim() || !amount || amount <= 0) {
-      return res.status(400).json({ message: 'Valid groupId, description, and amount are required' });
+    if (!groupId || !description || !Number.isInteger(amountPaise) || amountPaise <= 0) {
+      return res.status(400).json({ error: 'Valid groupId, description, and positive integer amountPaise are required.' });
     }
 
     const group = await Group.findById(groupId);
-    if (!group) {
-      return res.status(404).json({ message: 'Group not found' });
-    }
-
-    const memberIds = group.members.map((m) => m.toString());
-    if (!memberIds.includes(req.user.id)) {
-      return res.status(403).json({ message: 'Not a member of this group' });
-    }
+    if (!group) return res.status(404).json({ error: 'Group not found' });
 
     const payerId = paidBy || req.user.id;
-    const targets = Array.isArray(splitMemberIds) && splitMemberIds.length > 0
-      ? splitMemberIds
-      : memberIds;
+    const members = Array.isArray(splitBetween) && splitBetween.length > 0
+      ? splitBetween
+      : group.members.map((m) => m.toString());
 
-    const amountPaise = Math.round(Number(amount) * 100);
-    const baseShare = Math.floor(amountPaise / targets.length);
-    const remainder = amountPaise - baseShare * targets.length;
+    const count = members.length;
+    const baseShare = Math.floor(amountPaise / count);
+    const remainder = amountPaise % count;
 
-    const splitBetween = targets.map((userId, index) => ({
+    const splits = members.map((userId, index) => ({
       user: userId,
-      sharePaise: baseShare + (index < remainder ? 1 : 0),
+      sharePaise: index < remainder ? baseShare + 1 : baseShare,
     }));
 
-    const expense = await Expense.create({
+    const expense = new Expense({
       group: groupId,
-      description: description.trim(),
+      description,
       amountPaise,
       paidBy: payerId,
-      splitBetween,
+      splitBetween: splits,
     });
 
-    const populated = await expense.populate([
-      { path: 'paidBy', select: 'name email' },
-      { path: 'splitBetween.user', select: 'name email' },
-    ]);
-
-    res.status(201).json(populated);
+    await expense.save();
+    res.status(201).json(expense);
   } catch (err) {
-    res.status(500).json({ message: 'Failed to create expense' });
+    console.error(err);
+    res.status(500).json({ error: 'Server error while adding expense' });
   }
 });
 
-// Get all expenses and net balances for a group
+// POST /api/expenses/settle - Record a settlement payment between two users
+router.post('/settle', auth, async (req, res) => {
+  try {
+    const { groupId, fromUserId, toUserId, amountPaise } = req.body;
+
+    if (!groupId || !fromUserId || !toUserId || !Number.isInteger(amountPaise) || amountPaise <= 0) {
+      return res.status(400).json({ error: 'Valid groupId, fromUserId, toUserId, and positive integer amountPaise are required.' });
+    }
+
+    const group = await Group.findById(groupId);
+    if (!group) return res.status(404).json({ error: 'Group not found' });
+
+    // Settlement is modeled as an expense paid by fromUserId solely for toUserId
+    const settlement = new Expense({
+      group: groupId,
+      description: 'Settlement Payment',
+      amountPaise,
+      paidBy: fromUserId,
+      splitBetween: [{ user: toUserId, sharePaise: amountPaise }],
+    });
+
+    await settlement.save();
+    res.status(201).json({ message: 'Settlement recorded', settlement });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Server error while recording settlement' });
+  }
+});
+
+// GET /api/expenses/group/:groupId - Get expenses, net balances, and simplified settlements
 router.get('/group/:groupId', auth, async (req, res) => {
   try {
-    const group = await Group.findById(req.params.groupId);
-    if (!group) {
-      return res.status(404).json({ message: 'Group not found' });
-    }
+    const { groupId } = req.params;
+    const expenses = await Expense.find({ group: groupId }).sort({ createdAt: -1 });
 
-    if (!group.members.some((id) => id.toString() === req.user.id)) {
-      return res.status(403).json({ message: 'Not a member of this group' });
-    }
+    const balancesPaise = {};
 
-    const expenses = await Expense.find({ group: req.params.groupId })
-      .populate('paidBy', 'name email')
-      .populate('splitBetween.user', 'name email')
-      .sort({ createdAt: -1 });
-
-    const balanceMap = {};
     for (const exp of expenses) {
-      const payer = exp.paidBy._id.toString();
-      balanceMap[payer] = (balanceMap[payer] || 0) + exp.amountPaise;
+      const payer = exp.paidBy.toString();
+      balancesPaise[payer] = (balancesPaise[payer] || 0) + exp.amountPaise;
 
-      for (const s of exp.splitBetween) {
-        const uid = s.user._id.toString();
-        balanceMap[uid] = (balanceMap[uid] || 0) - s.sharePaise;
+      for (const split of exp.splitBetween) {
+        const uid = split.user.toString();
+        balancesPaise[uid] = (balancesPaise[uid] || 0) - split.sharePaise;
       }
     }
 
-    res.json({ expenses, balancesPaise: balanceMap });
+    const suggestedSettlements = simplifyDebts(balancesPaise);
+
+    res.json({
+      expenses,
+      balancesPaise,
+      suggestedSettlements,
+    });
   } catch (err) {
-    res.status(500).json({ message: 'Failed to load expenses' });
+    console.error(err);
+    res.status(500).json({ error: 'Server error while fetching group expenses' });
   }
 });
 
