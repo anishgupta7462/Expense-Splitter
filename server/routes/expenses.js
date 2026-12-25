@@ -5,31 +5,87 @@ const Group = require('../models/Group');
 const Expense = require('../models/Expense');
 const { simplifyDebts } = require('../utils/settleUp');
 
-// POST /api/expenses - Add a new expense (equal split with integer paise)
+// POST /api/expenses - Add a new expense (equal, exact, or percentage split in integer paise)
 router.post('/', auth, async (req, res) => {
   try {
-    const { groupId, description, amountPaise, paidBy, splitBetween } = req.body;
+    const {
+      groupId,
+      description,
+      amountPaise,
+      paidBy,
+      splitBetween,
+      splitType = 'equal',
+      customSplits, // [{ user, sharePaise }] for 'exact' OR [{ user, percent }] for 'percentage'
+    } = req.body;
 
     if (!groupId || !description || !Number.isInteger(amountPaise) || amountPaise <= 0) {
-      return res.status(400).json({ error: 'Valid groupId, description, and positive integer amountPaise are required.' });
+      return res.status(400).json({
+        error: 'Valid groupId, description, and positive integer amountPaise are required.',
+      });
     }
 
     const group = await Group.findById(groupId);
     if (!group) return res.status(404).json({ error: 'Group not found' });
 
     const payerId = paidBy || req.user.id;
-    const members = Array.isArray(splitBetween) && splitBetween.length > 0
-      ? splitBetween
-      : group.members.map((m) => m.toString());
+    let splits = [];
 
-    const count = members.length;
-    const baseShare = Math.floor(amountPaise / count);
-    const remainder = amountPaise % count;
+    if (splitType === 'exact') {
+      if (!Array.isArray(customSplits) || customSplits.length === 0) {
+        return res.status(400).json({ error: 'customSplits are required for exact split.' });
+      }
+      let sum = 0;
+      for (const s of customSplits) {
+        if (!s.user || !Number.isInteger(s.sharePaise) || s.sharePaise < 0) {
+          return res.status(400).json({ error: 'Each exact split needs a valid user and non-negative integer sharePaise.' });
+        }
+        sum += s.sharePaise;
+        if (s.sharePaise > 0) {
+          splits.push({ user: s.user, sharePaise: s.sharePaise });
+        }
+      }
+      if (sum !== amountPaise) {
+        return res.status(400).json({ error: `Exact splits must add up to total amount (${amountPaise} paise). Got ${sum}.` });
+      }
+    } else if (splitType === 'percentage') {
+      if (!Array.isArray(customSplits) || customSplits.length === 0) {
+        return res.status(400).json({ error: 'customSplits are required for percentage split.' });
+      }
+      const totalPercent = customSplits.reduce((acc, s) => acc + Number(s.percent || 0), 0);
+      if (Math.abs(totalPercent - 100) > 0.01) {
+        return res.status(400).json({ error: `Percentages must add up to 100%. Got ${totalPercent}%.` });
+      }
 
-    const splits = members.map((userId, index) => ({
-      user: userId,
-      sharePaise: index < remainder ? baseShare + 1 : baseShare,
-    }));
+      let allocated = 0;
+      splits = customSplits.map((s) => {
+        const sharePaise = Math.floor((amountPaise * Number(s.percent || 0)) / 100);
+        allocated += sharePaise;
+        return { user: s.user, sharePaise };
+      });
+
+      // Distribute any rounding remainder paise so total is exact
+      let remainder = amountPaise - allocated;
+      for (let i = 0; i < splits.length && remainder > 0; i++) {
+        splits[i].sharePaise += 1;
+        remainder -= 1;
+      }
+      splits = splits.filter((s) => s.sharePaise > 0);
+    } else {
+      // Default: 'equal' split
+      const members =
+        Array.isArray(splitBetween) && splitBetween.length > 0
+          ? splitBetween
+          : group.members.map((m) => m.toString());
+
+      const count = members.length;
+      const baseShare = Math.floor(amountPaise / count);
+      const remainder = amountPaise % count;
+
+      splits = members.map((userId, index) => ({
+        user: userId,
+        sharePaise: index < remainder ? baseShare + 1 : baseShare,
+      }));
+    }
 
     const expense = new Expense({
       group: groupId,
@@ -53,13 +109,14 @@ router.post('/settle', auth, async (req, res) => {
     const { groupId, fromUserId, toUserId, amountPaise } = req.body;
 
     if (!groupId || !fromUserId || !toUserId || !Number.isInteger(amountPaise) || amountPaise <= 0) {
-      return res.status(400).json({ error: 'Valid groupId, fromUserId, toUserId, and positive integer amountPaise are required.' });
+      return res.status(400).json({
+        error: 'Valid groupId, fromUserId, toUserId, and positive integer amountPaise are required.',
+      });
     }
 
     const group = await Group.findById(groupId);
     if (!group) return res.status(404).json({ error: 'Group not found' });
 
-    // Settlement is modeled as an expense paid by fromUserId solely for toUserId
     const settlement = new Expense({
       group: groupId,
       description: 'Settlement Payment',

@@ -9,15 +9,34 @@ const { calculateSettlements } = require('./utils/splitAlgorithm');
 const app = express();
 const PORT = process.env.PORT || 5000;
 
-app.use(cors());
+// CORS setup: allow localhost and Vercel domains
+app.use(cors({
+  origin: (origin, callback) => {
+    const allowedOrigins = [
+      'http://localhost:5173',
+      'https://expense-splitter-kappa-ten.vercel.app',
+    ];
+
+    if (!origin || allowedOrigins.includes(origin) || origin.endsWith('.vercel.app')) {
+      return callback(null, true);
+    }
+
+    return callback(new Error('Not allowed by CORS'));
+  },
+  credentials: true,
+}));
+
 app.use(express.json());
+
+// Routes
 const authRoutes = require('./routes/auth');
 app.use('/api/auth', authRoutes);
+
 const groupRoutes = require('./routes/groups');
 app.use('/api/groups', groupRoutes);
+
 const expenseRoutes = require('./routes/expenses');
 app.use('/api/expenses', expenseRoutes);
-
 
 // 1. MongoDB Atlas se connect karna
 mongoose.connect(process.env.MONGO_URI)
